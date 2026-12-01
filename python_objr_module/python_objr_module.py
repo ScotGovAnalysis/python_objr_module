@@ -1,7 +1,6 @@
 from getpass import getpass
 import subprocess
 import shutil
-import pandas
 import os
 import collections
 import openpyxl
@@ -10,6 +9,7 @@ from email.header import decode_header
 import json
 import pandas as pd
 import pyarrow
+import polars as pl
 
 HERE = Path(__file__).parent
 RSCRIPT_EXE = shutil.which("Rscript") or "/usr/local/bin/Rscript"
@@ -28,7 +28,7 @@ class Objr:
     def __init__(self, credential_fetcher):
         self.credential_fetcher = credential_fetcher
 
-    def download(self, file_list: list, filetypes: list, file_names: list, rscript: str):
+    def download(self, file_list: list, filetypes: list, file_names: list, rscript: str, format_to_pandas: bool):
 
             credentials = self.credential_fetcher.fetch_credentials()
 
@@ -53,11 +53,11 @@ class Objr:
                         raise Exception(f"There should be only 1 file in the {temp_data_dir} folder")
                     file = files[0]
                     if filetype == "xlsx":
-                                    dataframe_dict[filename] =  pandas.read_excel(os.path.join(temp_data_dir, file))
+                                    df = pl.read_excel(os.path.join(temp_data_dir, file))
                     elif filetype == "csv":
-                                    dataframe_dict[filename] = pandas.read_csv(os.path.join(temp_data_dir, file), dayfirst = True)
+                                    df = pl.read_csv(os.path.join(temp_data_dir, file))
                     elif filetype == "parquet":
-                                    dataframe_dict[filename]  = pandas.read_parquet(os.path.join(temp_data_dir, file))
+                                    df = pl.read_parquet(os.path.join(temp_data_dir, file))
                     elif filetype == "py":
 
                         file_list_paths = [f for f in Path(temp_data_dir).iterdir() if f.is_file()]
@@ -71,6 +71,11 @@ class Objr:
                         raise ValueError(f"Unsupported filetype: {filetype}")
                             
                     shutil.rmtree(temp_data_dir)
+
+                    if format_to_pandas:
+                         df = df.to_pandas()
+
+                    dataframe_dict[filename] = df
 
                 return dataframe_dict
             
@@ -109,12 +114,12 @@ class Objr:
                 file_uuid = file_list[idx]
                 filename = file_names[idx]
 
-                result = subprocess.run(["/usr/local/bin/Rscript", "oc_get_version_info.r", file_uuid],
+                result = subprocess.run([RSCRIPT_EXE, str(HERE/"oc_get_version_info.r"), file_uuid],
                                         env = {"OBJR_USR": credentials.username, "OBJR_PWD": credentials.password},
                                         check=True,
                                         capture_output=True)
                 data = json.loads(result.stdout)
-                df = pd.DataFrame(data)
+                df = pl.DataFrame(data)
                 dataframe_dict[filename] = df
             return dataframe_dict
 
@@ -128,15 +133,15 @@ def decode_filename(name: str):
         return decoded.decode(encoding or "utf-8")
     return decoded
     
-def get_objr_data(uuids: list, filetypes: list, file_names: list):
+def get_objr_data(uuids: list, filetypes: list, file_names: list, format_to_pandas: bool = True):
     credential_fetching_method = CommandLineCredentialFetcher()
     objr = Objr(credential_fetcher=credential_fetching_method)
-    return objr.download(uuids, filetypes, file_names, rscript = "oc_download_data.r")
+    return objr.download(uuids, filetypes, file_names, rscript = "oc_download_data.r", format_to_pandas=format_to_pandas)
 
-def get_objr_data_version(uuids: list, filetypes: list, file_names: list):
+def get_objr_data_version(uuids: list, filetypes: list, file_names: list, format_to_pandas: bool = True):
     credential_fetching_method = CommandLineCredentialFetcher()
     objr = Objr(credential_fetcher=credential_fetching_method)
-    return objr.download(uuids, filetypes, file_names, rscript = "oc_download_version.r")
+    return objr.download(uuids, filetypes, file_names, rscript = "oc_download_version.r", format_to_pandas=format_to_pandas)
 
 def upload_data_to_oc(workspace_uuid: str, folder_uuid: str, filename: str):
     credential_fetching_method = CommandLineCredentialFetcher()
